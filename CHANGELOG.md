@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - YouTube Music songs start in about a second again when you are signed in at the best quality, rather than after 10 to 15 seconds, and no longer time out and stop the queue.
 - Playback keeps going through trouble. When the network drops, the song waits and picks up where it stopped once the connection is back. A song that will not load, or stops partway, is tried twice more before Sonora moves on, and playback only stops once every song in the queue has failed.
 - Settings → Playback lists the playback problems since Sonora started: when, which song, what went wrong and what Sonora did about it.
+- On YouTube Music, a music video in a playlist, a radio or the queue plays as its album version, without the video's intro or skits, and a button in the player switches to the video and back. Videos you pick from search stay videos, and Settings → Playback turns it off.
 
 ## [0.52.0] - 2026-12-05
 
