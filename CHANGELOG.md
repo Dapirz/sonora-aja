@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- YouTube Music search lists music videos in a Videos column of their own, next to Songs, so a song and its video no longer crowd one list.
+- YouTube Music search results keep coming as you scroll: each column loads its next page as you near the end, instead of stopping at the first 20.
+
 ## [0.52.0] - 2026-12-05
 
 ### Added

@@ -124,9 +124,11 @@ pub(super) async fn with_preview(
     );
     Found {
         tracks,
+        videos: Ok(Vec::new()),
         albums,
         artists,
         playlists,
+        more: Default::default(),
     }
 }
 

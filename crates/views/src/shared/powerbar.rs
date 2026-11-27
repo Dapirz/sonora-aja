@@ -359,7 +359,7 @@ impl Powerbar {
     /// Whether `hit` is what plays right now, which turns its play button into pause.
     fn playing(&self, hit: &Hit, cx: &App) -> bool {
         match hit {
-            Hit::Song(_) | Hit::Station(_) => {
+            Hit::Song(_) | Hit::Video(_) | Hit::Station(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
             _ => origin_of(hit).is_some_and(|origin| self.playback.read(cx).engaged(&origin, cx)),
@@ -491,9 +491,9 @@ impl Powerbar {
     fn hints(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let target = self.target();
-        let song = matches!(target, Some(Hit::Song(_)));
+        let song = matches!(target, Some(Hit::Song(_) | Hit::Video(_)));
         let enter = match target {
-            Some(Hit::Song(_) | Hit::Station(_)) => t!("common-play"),
+            Some(Hit::Song(_) | Hit::Video(_) | Hit::Station(_)) => t!("common-play"),
             Some(_) => t!("powerbar-open"),
             None => t!("search-submit"),
         };
@@ -724,7 +724,7 @@ fn recent(cx: &App) -> Vec<Hit> {
 
 fn navigate_hit(hit: &Hit, cx: &mut App) {
     match hit {
-        Hit::Song(track) => {
+        Hit::Song(track) | Hit::Video(track) => {
             if let Some(id) = &track.id {
                 navigate(Destination::Song(SharedString::from(id.to_string())), cx);
             }
@@ -751,7 +751,7 @@ fn navigate_hit(hit: &Hit, cx: &mut App) {
 /// loaded.
 fn playable(hit: &Hit) -> Option<TrackId> {
     match hit {
-        Hit::Song(track) => track.id.clone(),
+        Hit::Song(track) | Hit::Video(track) => track.id.clone(),
         Hit::Station(station) => station.track().id,
         Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => None,
     }
@@ -761,7 +761,7 @@ fn playable(hit: &Hit) -> Option<TrackId> {
 /// station, which tunes in.
 fn origin_of(hit: &Hit) -> Option<Origin> {
     match hit {
-        Hit::Song(_) | Hit::Station(_) => None,
+        Hit::Song(_) | Hit::Video(_) | Hit::Station(_) => None,
         Hit::Artist(artist) => Some(Origin::artist(artist.id.clone()?).named(artist.name.clone())),
         Hit::Album(album) => Some(Origin::album(album.id.clone()).named(album.name.clone())),
         Hit::Playlist(list) => Some(Origin::playlist(list.id.clone()).named(list.name.clone())),
@@ -774,7 +774,7 @@ fn origin_of(hit: &Hit) -> Option<Origin> {
 fn enter_hit(hit: &Hit, playback: &Entity<Playback>, cx: &mut App) {
     hit.remember(cx);
     match hit {
-        Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
+        Hit::Song(track) | Hit::Video(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
         Hit::Station(station) => tune_all(&station.track(), cx),
         _ => navigate_hit(hit, cx),
     }
@@ -793,7 +793,7 @@ fn toggle_hit(hit: &Hit, playback: &Entity<Playback>, cx: &mut App) {
         return;
     }
     playback.update(cx, |playback, cx| match (hit, origin_of(hit)) {
-        (Hit::Song(track), _) => {
+        (Hit::Song(track) | Hit::Video(track), _) => {
             let current = track.id.is_some()
                 && playback.track().and_then(|playing| playing.id.as_ref()) == track.id.as_ref();
             match current {
