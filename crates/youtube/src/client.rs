@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
@@ -14,8 +14,8 @@ use music::features::{
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
     Found, Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail,
-    RadioSeed, SUGGESTIONS, SavedArtist, SearchKind, SearchPart, SkipSegment, Track, UserProfile,
-    escape,
+    RadioSeed, SUGGESTIONS, SavedArtist, SearchKind, SearchPart, SkipSegment, Track, TrackId,
+    UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -23,7 +23,7 @@ use ytmusic::dedup;
 use ytmusic::library::LIKED_SONGS;
 
 use crate::sponsorblock::SponsorBlock;
-use crate::{genres, radio, releases, search, subscriptions, wire};
+use crate::{album, genres, radio, releases, search, subscriptions, wire};
 
 const PORTRAIT_LIMIT: usize = 24;
 /// Limits concurrent album reads while building an artist's queue.
@@ -53,6 +53,9 @@ pub struct YouTubeClient {
     /// out.
     remote: Option<Arc<Connect>>,
     sponsorblock: SponsorBlock,
+    /// The album versions already looked up, by video id, `None` for a video with none, so a
+    /// video played again asks nothing.
+    versions: Mutex<HashMap<TrackId, Option<Track>>>,
 }
 
 impl YouTubeClient {
@@ -62,6 +65,7 @@ impl YouTubeClient {
             account: String::new(),
             remote: None,
             sponsorblock: SponsorBlock::default(),
+            versions: Mutex::new(HashMap::new()),
         }
     }
 
@@ -586,6 +590,26 @@ impl MusicApi for YouTubeClient {
             mixed: None,
             more: more.into_iter().flatten().collect(),
         }
+    }
+
+    async fn album_version(&self, track: &Track) -> Result<Option<Track>> {
+        // a track with an album is a song already
+        let Some(id) = track.id.clone().filter(|_| track.album_id.is_none()) else {
+            return Ok(None);
+        };
+        let known = self
+            .versions
+            .lock()
+            .ok()
+            .and_then(|held| held.get(&id).cloned());
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let found = album::version(&self.api, track).await?;
+        if let Ok(mut held) = self.versions.lock() {
+            held.insert(id, found.clone());
+        }
+        Ok(found)
     }
 
     async fn search_more(&self, kind: SearchKind, token: &str) -> Result<Found> {

@@ -3,6 +3,7 @@
 
 mod accounts;
 mod ai;
+mod album;
 mod auth;
 mod cast;
 mod client;

@@ -634,6 +634,9 @@ struct Playback {
     sponsorblock: bool,
     /// Whether songs the streaming service marks as made by AI are taken out of the queue.
     skip_ai_music: bool,
+    /// Whether a music video that turns up in a playlist, a radio or the queue plays as its album
+    /// version, without the video's intro or skits.
+    album_versions: bool,
     /// The stream level asked of a streaming service, by its settings name. A service that does
     /// not serve it plays the nearest one it does.
     stream_quality: String,
@@ -1073,6 +1076,7 @@ impl Default for Playback {
             gapless: true,
             sponsorblock: false,
             skip_ai_music: false,
+            album_versions: true,
             stream_quality: Quality::default().id().to_owned(),
         }
     }
@@ -1596,6 +1600,11 @@ impl AppSettings {
 
     pub fn gapless(&self) -> bool {
         self.values.playback.gapless
+    }
+
+    /// Whether a music video plays as its album version where one is surely the same recording.
+    pub fn album_versions(&self) -> bool {
+        self.values.playback.album_versions
     }
 
     pub fn sponsorblock(&self) -> bool {
@@ -2376,6 +2385,11 @@ impl AppSettings {
 
     pub fn set_gapless(&mut self, gapless: bool, cx: &mut Context<Self>) {
         self.values.playback.gapless = gapless;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_album_versions(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.values.playback.album_versions = enabled;
         self.schedule_save(cx);
     }
 

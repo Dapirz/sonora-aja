@@ -14,7 +14,7 @@ use i18n::t;
 use input::ToggleFullscreen;
 use state::{
     AppSettings, Item, Playback, PlayerBarIsland, PlayerBarLayout, Queue, QueuePosition, Slot,
-    Sonora, Variant,
+    Sonora, Variant, Version,
 };
 use ui::{
     Artwork, Button, Flight, Glass as _, Pinnable, Popup, Room, Scrollbar, ScrubberState, Sprung,
@@ -357,8 +357,37 @@ impl PlayerBar {
                 (item, element)
             })
             .collect();
-        base.children(panels::lay_out(slot, drawn, cx))
+        let version = match slot {
+            Slot::Player => self.version_button(cx),
+            _ => None,
+        };
+        base.children(version)
+            .children(panels::lay_out(slot, drawn, cx))
             .into_any_element()
+    }
+
+    /// The Song/Video button, first in the slot before the volume and outside the arranged items: a
+    /// music video playing as its album version offers the video, and the other way round. It
+    /// shows only for a track with a known pair.
+    fn version_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let muted = cx.theme().muted_foreground;
+        let version = self.playback.read(cx).version()?;
+        let (icon, hint) = match version {
+            Version::Song => ("icons/tv.svg", "player-play-video"),
+            Version::Video => ("icons/music.svg", "player-play-song"),
+        };
+        let playback = self.playback.clone();
+        Some(
+            Button::new("player-version")
+                .ghost()
+                .small()
+                .icon(icon)
+                .tooltip_above(hint)
+                .tint(muted)
+                .on_click(move |_, _, cx| {
+                    playback.update(cx, |playback, cx| playback.switch_version(cx));
+                }),
+        )
     }
 
     /// The button that opens the fullscreen player, muted in a slot that mutes it. It takes over

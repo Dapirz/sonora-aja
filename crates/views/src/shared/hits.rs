@@ -157,9 +157,12 @@ impl HitActions for Hit {
     fn enter(&self, playback: &Entity<Playback>, cx: &mut App) {
         self.remember(cx);
         match self {
-            Hit::Song(track) | Hit::Video(track) => {
-                playback.update(cx, |playback, cx| playback.play_radio(track, cx))
-            }
+            Hit::Song(track) | Hit::Video(track) => playback.update(cx, |playback, cx| {
+                if matches!(self, Hit::Video(_)) {
+                    playback.keep_as_video(track);
+                }
+                playback.play_radio(track, cx)
+            }),
             Hit::Radio(station) => tune_all(&station.track(), cx),
             Hit::Station(_) => self.toggle(playback, cx),
             _ => self.open_page(cx),
@@ -172,12 +175,15 @@ impl HitActions for Hit {
             .plays()
             .is_some_and(|id| Some(id) == playback_status(playback, cx).0);
         match self {
-            Hit::Song(track) | Hit::Video(track) => {
-                playback.update(cx, |playback, cx| match current {
+            Hit::Song(track) | Hit::Video(track) => playback.update(cx, |playback, cx| {
+                if matches!(self, Hit::Video(_)) {
+                    playback.keep_as_video(track);
+                }
+                match current {
                     true => playback.toggle_play(cx),
                     false => playback.play_radio(track, cx),
-                })
-            }
+                }
+            }),
             Hit::Radio(station) => match current {
                 true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
                 false => tune_all(&station.track(), cx),

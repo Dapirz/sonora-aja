@@ -51,6 +51,7 @@
   "gapless": "playback.gapless",
   "sponsorblock": "playback.sponsorblock",
   "skip_ai_music": "playback.skip_ai_music",
+  "album_versions": "playback.album_versions",
   "stream_quality": "playback.stream_quality",
   "output_device": "output.device",
   "output_rate": "output.rate",

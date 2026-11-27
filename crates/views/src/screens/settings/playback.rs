@@ -40,6 +40,7 @@ impl SettingsView {
         let mut playing = vec![Slot::Normalisation, Slot::Gapless];
         if features.has::<dyn SkipSegments>() {
             playing.push(Slot::SponsorBlock);
+            playing.push(Slot::AlbumVersions);
         }
         if features.has::<dyn AiMarks>() {
             playing.push(Slot::SkipAiMusic);
@@ -163,6 +164,20 @@ impl SettingsView {
             Switch::new("gapless", on).on_click(cx.listener(move |this, _, _, cx| {
                 this.playback
                     .update(cx, |playback, cx| playback.set_gapless(!on, cx));
+            })),
+        )
+        .into_any_element()
+    }
+
+    /// The switch that plays a music video turning up in a playlist, a radio or the queue as its
+    /// album version.
+    pub(super) fn album_versions_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).album_versions();
+        Row::switch(
+            t!("settings-album-versions"),
+            Switch::new("album-versions", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.settings
+                    .update(cx, |settings, cx| settings.set_album_versions(!on, cx));
             })),
         )
         .into_any_element()
