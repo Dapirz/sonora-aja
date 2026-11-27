@@ -703,6 +703,7 @@ impl Control {
         }
         let Found {
             tracks,
+            videos,
             albums,
             playlists,
             artists,
@@ -710,10 +711,12 @@ impl Control {
         } = found;
         let catalog = Catalog {
             tracks: tracks.unwrap_or_default(),
+            videos: videos.unwrap_or_default(),
             albums: albums.unwrap_or_default(),
             playlists: playlists.unwrap_or_default(),
             artists: artists.unwrap_or_default(),
             mixed: None,
+            paged: Default::default(),
         };
         let library = self.library.read(cx).state(Shelf::Streaming);
         let ranked = search::rank(
@@ -980,7 +983,8 @@ fn typed(ids: Vec<String>) -> Vec<TrackId> {
 fn wire_hit(hit: Hit, client: &dyn MusicApi) -> Option<wire::Hit> {
     let (kind, media, id, title, by, duration) = match hit {
         Hit::Radio(_) | Hit::Station(_) => return None,
-        Hit::Song(track) => (
+        // the command line has no video kind, so a video plays and lists as the song it is
+        Hit::Song(track) | Hit::Video(track) => (
             Kind::Song,
             MediaKind::Track,
             track.id?.to_string(),
@@ -1288,7 +1292,7 @@ fn search_kind(kind: Kind) -> search::Kind {
 /// playlist fetched from the local provider. An artist without an id has nothing to fetch.
 fn local_source(hit: Hit) -> Option<Source> {
     match hit {
-        Hit::Song(track) => Some(Source::Track(track)),
+        Hit::Song(track) | Hit::Video(track) => Some(Source::Track(track)),
         Hit::Album(album) => Some(Source::Link(
             album.name,
             Linked::Album(album.id.to_string()),

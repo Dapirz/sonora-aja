@@ -10,7 +10,7 @@ use music::features::Stations;
 use music::link::{self, Linked};
 use music::{
     Album, ArtistRef, Found, ItemId, Mixed, MusicApi, Playlist, RadioStation, SavedArtist,
-    SearchPart, Station, Track, TrackId,
+    SearchKind, SearchPart, Station, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -39,6 +39,8 @@ const MINE: u32 = 60;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Song,
+    /// A music video, which plays as audio like a song but is listed apart from the songs.
+    Video,
     Artist,
     Album,
     Playlist,
@@ -47,8 +49,22 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    /// The provider's search kind this kind's hits come from, which can be asked for further
+    /// pages. A station, the listener's radio or the provider's own, comes from no paged search.
+    fn searched(self) -> Option<SearchKind> {
+        match self {
+            Kind::Song => Some(SearchKind::Tracks),
+            Kind::Video => Some(SearchKind::Videos),
+            Kind::Artist => Some(SearchKind::Artists),
+            Kind::Album => Some(SearchKind::Albums),
+            Kind::Playlist => Some(SearchKind::Playlists),
+            Kind::Radio | Kind::Station => None,
+        }
+    }
+
+    pub const ALL: [Kind; 7] = [
         Kind::Song,
+        Kind::Video,
         Kind::Artist,
         Kind::Album,
         Kind::Playlist,
@@ -87,6 +103,7 @@ pub struct PlaylistHit {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Hit {
     Song(Box<Track>),
+    Video(Box<Track>),
     Artist(ArtistHit),
     Album(AlbumHit),
     Playlist(PlaylistHit),
@@ -106,13 +123,14 @@ impl Hit {
             Hit::Artist(artist) => artist.id.clone().map(Peek::Artist),
             Hit::Album(album) => Some(Peek::Album(album.id.clone())),
             Hit::Playlist(list) => Some(Peek::Playlist(list.id.clone(), 0)),
-            Hit::Song(_) | Hit::Radio(_) | Hit::Station(_) => None,
+            Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) | Hit::Station(_) => None,
         }
     }
 
     pub fn kind(&self) -> Kind {
         match self {
             Hit::Song(_) => Kind::Song,
+            Hit::Video(_) => Kind::Video,
             Hit::Artist(_) => Kind::Artist,
             Hit::Album(_) => Kind::Album,
             Hit::Playlist(_) => Kind::Playlist,
@@ -126,7 +144,9 @@ impl Hit {
     /// not keep such a hit.
     pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
-            Hit::Song(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
+            Hit::Song(track) | Hit::Video(track) => {
+                track.id.as_ref().map(|id| Cow::Owned(id.to_string()))
+            }
             Hit::Artist(artist) => artist.id.as_ref().map(|id| Cow::Borrowed(id.as_str())),
             Hit::Album(album) => Some(Cow::Borrowed(album.id.as_str())),
             Hit::Playlist(list) => Some(Cow::Borrowed(list.id.as_str())),
@@ -138,7 +158,9 @@ impl Hit {
     /// Whether the hit is something of the music folder.
     pub fn is_local(&self) -> bool {
         match self {
-            Hit::Song(track) => track.id.as_ref().is_some_and(TrackId::is_local),
+            Hit::Song(track) | Hit::Video(track) => {
+                track.id.as_ref().is_some_and(TrackId::is_local)
+            }
             Hit::Artist(artist) => artist.id.as_ref().is_some_and(ItemId::is_local),
             Hit::Album(album) => album.id.is_local(),
             Hit::Playlist(list) => list.id.is_local(),
@@ -158,6 +180,7 @@ impl Hit {
         let (kind, name) = match self {
             Hit::Radio(station) => return format!("station:{}", station.address),
             Hit::Song(track) => ("song", &track.name),
+            Hit::Video(track) => ("video", &track.name),
             Hit::Artist(artist) => ("artist", &artist.name),
             Hit::Album(album) => ("album", &album.name),
             Hit::Playlist(list) => ("playlist", &list.name),
@@ -172,7 +195,9 @@ impl Hit {
         let sonora = Sonora::global(cx);
         let session = sonora.session.read(cx);
         let slug = match self {
-            Hit::Song(track) => track.id.as_ref().and_then(|id| session.track_slug(id)),
+            Hit::Song(track) | Hit::Video(track) => {
+                track.id.as_ref().and_then(|id| session.track_slug(id))
+            }
             Hit::Artist(artist) => artist.id.as_ref().and_then(|id| session.slug_for(id)),
             Hit::Album(album) => session.slug_for(&album.id),
             Hit::Playlist(list) => session.slug_for(&list.id),
@@ -210,17 +235,44 @@ impl Hit {
 #[derive(Clone, Default)]
 pub(crate) struct Catalog {
     pub(crate) tracks: Vec<Track>,
+    pub(crate) videos: Vec<Track>,
     pub(crate) albums: Vec<Album>,
     pub(crate) playlists: Vec<Playlist>,
     pub(crate) artists: Vec<SavedArtist>,
     /// Where each row stood in the provider's one ranking across every kind, when its search
     /// mixed them. The rows then keep that order rather than being ranked here.
     pub(crate) mixed: Option<Mixed>,
+    /// What later pages added, listed after the ranked first page.
+    pub(crate) paged: Paged,
+}
+
+/// What later pages of a search found. These are not ranked against the first page but listed
+/// after it in the provider's order, so a page arriving never moves the rows already on screen.
+#[derive(Clone, Default)]
+pub(crate) struct Paged {
+    tracks: Vec<Track>,
+    videos: Vec<Track>,
+    albums: Vec<Album>,
+    playlists: Vec<Playlist>,
+    artists: Vec<SavedArtist>,
+}
+
+impl Paged {
+    /// Adds what one further page `found`, of one kind, holds.
+    fn add(&mut self, found: Found) {
+        self.tracks.extend(found.tracks.unwrap_or_default());
+        self.videos.extend(found.videos.unwrap_or_default());
+        self.albums.extend(found.albums.unwrap_or_default());
+        self.playlists.extend(found.playlists.unwrap_or_default());
+        self.artists.extend(found.artists.unwrap_or_default());
+    }
 }
 
 impl Catalog {
     fn clear(&mut self) {
+        self.paged = Paged::default();
         self.tracks.clear();
+        self.videos.clear();
         self.albums.clear();
         self.playlists.clear();
         self.artists.clear();
@@ -229,6 +281,7 @@ impl Catalog {
 
     fn is_empty(&self) -> bool {
         self.tracks.is_empty()
+            && self.videos.is_empty()
             && self.albums.is_empty()
             && self.playlists.is_empty()
             && self.artists.is_empty()
@@ -240,6 +293,7 @@ impl Catalog {
         self.mixed = None;
         match part {
             SearchPart::Tracks(rows) => self.tracks = rows,
+            SearchPart::Videos(rows) => self.videos = rows,
             SearchPart::Albums(rows) => self.albums = rows,
             SearchPart::Artists(rows) => self.artists = rows,
             SearchPart::Playlists(rows) => self.playlists = rows,
@@ -378,6 +432,10 @@ pub struct Search {
     io: Io,
     task: Option<Task<()>>,
     faces: Option<Task<()>>,
+    /// The token for the next page of each kind the provider has more of.
+    more: HashMap<SearchKind, String>,
+    /// The further pages on their way, by kind.
+    paging: HashMap<SearchKind, Task<()>>,
 }
 
 impl Search {
@@ -428,6 +486,8 @@ impl Search {
             io,
             task: None,
             faces: None,
+            more: HashMap::new(),
+            paging: HashMap::new(),
         }
     }
 
@@ -474,6 +534,63 @@ impl Search {
         self.loading
     }
 
+    /// Whether the provider has a further page of any of `kinds`, or one is on its way.
+    pub fn has_more(&self, kinds: &[Kind]) -> bool {
+        kinds
+            .iter()
+            .filter_map(|kind| kind.searched())
+            .any(|searched| {
+                self.more.contains_key(&searched) || self.paging.contains_key(&searched)
+            })
+    }
+
+    /// Asks the provider for the next page of each of `kinds` that has one and is not already
+    /// on its way. What arrives is listed after the hits already shown.
+    pub fn more(&mut self, kinds: &[Kind], cx: &mut Context<Self>) {
+        let Some(client) = self.session.read(cx).client() else {
+            return;
+        };
+        for kind in kinds.iter().filter_map(|kind| kind.searched()) {
+            if self.paging.contains_key(&kind) {
+                continue;
+            }
+            let Some(token) = self.more.remove(&kind) else {
+                continue;
+            };
+            let query = self.query.clone();
+            let client = client.clone();
+            let request = self
+                .io
+                .spawn(async move { client.search_more(kind, &token).await });
+            let task = cx.spawn(async move |this, cx| {
+                let _abort =
+                    DropGuard::new(request.abort_handle(), |handle: AbortHandle| handle.abort());
+                let found = join(request).await;
+                this.update(cx, |this, cx| {
+                    if this.query != query {
+                        return;
+                    }
+                    this.paging.remove(&kind);
+                    match found {
+                        Ok(mut found) => {
+                            if let Some(next) = found.more.remove(&kind) {
+                                this.more.insert(kind, next);
+                            }
+                            this.catalog.paged.add(found);
+                            this.rank(cx);
+                        }
+                        Err(error) => {
+                            log::warn!("search: cannot load more {kind:?}: {error:#}");
+                            cx.notify();
+                        }
+                    }
+                })
+                .ok();
+            });
+            self.paging.insert(kind, task);
+        }
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -481,6 +598,8 @@ impl Search {
     fn forget_results(&mut self) {
         self.task = None;
         self.faces = None;
+        self.more.clear();
+        self.paging.clear();
         self.query.clear();
         self.served = None;
         self.matching.clear();
@@ -519,6 +638,9 @@ impl Search {
         self.linked = None;
         self.error = None;
         self.task = None;
+        self.more.clear();
+        self.paging.clear();
+        self.catalog.paged = Paged::default();
         let linked = self.session.read(cx).read_link(&query);
         if linked.is_some() {
             self.matching.clear();
@@ -666,19 +788,23 @@ impl Search {
                 let mut trouble = Vec::new();
                 let Catalog {
                     tracks,
+                    videos: kept_videos,
                     albums: kept_albums,
                     playlists: kept_playlists,
                     artists: kept_artists,
                     ..
                 } = std::mem::take(&mut this.catalog);
                 this.catalog = Catalog {
+                    paged: Paged::default(),
                     tracks: salvaged(found.tracks, tracks, &mut trouble),
+                    videos: salvaged(found.videos, kept_videos, &mut trouble),
                     albums: salvaged(found.albums, kept_albums, &mut trouble),
                     playlists: salvaged(found.playlists, kept_playlists, &mut trouble),
                     artists: salvaged(found.artists, kept_artists, &mut trouble),
                     // a kind kept from before has no place in the new ranking
                     mixed: found.mixed.filter(|_| trouble.is_empty()),
                 };
+                this.more = found.more;
                 match trouble.first() {
                     Some(reason) if !local => Network::failed(reason, cx),
                     Some(_) => {}
@@ -708,6 +834,7 @@ impl Search {
                 Hit::Artist(artist) if artist.cover.is_none() => artist.id.clone(),
                 Hit::Artist(_) => None,
                 Hit::Song(_)
+                | Hit::Video(_)
                 | Hit::Album(_)
                 | Hit::Playlist(_)
                 | Hit::Radio(_)
@@ -862,7 +989,7 @@ async fn linked_hit(
 
 fn hit_name(hit: &Hit) -> &str {
     match hit {
-        Hit::Song(track) => &track.name,
+        Hit::Song(track) | Hit::Video(track) => &track.name,
         Hit::Artist(artist) => &artist.name,
         Hit::Album(album) => &album.name,
         Hit::Playlist(playlist) => &playlist.name,
@@ -875,7 +1002,9 @@ fn hit_name(hit: &Hit) -> &str {
 /// suggestions and the best match only once on the page.
 fn same_hit(left: &Hit, right: &Hit) -> bool {
     match (left, right) {
-        (Hit::Song(left), Hit::Song(right)) => left.id.is_some() && left.id == right.id,
+        (Hit::Song(left), Hit::Song(right)) | (Hit::Video(left), Hit::Video(right)) => {
+            left.id.is_some() && left.id == right.id
+        }
         (Hit::Artist(left), Hit::Artist(right)) => left.id.is_some() && left.id == right.id,
         (Hit::Album(left), Hit::Album(right)) => left.id == right.id,
         (Hit::Playlist(left), Hit::Playlist(right)) => left.id == right.id,
@@ -931,6 +1060,7 @@ fn rank_kept(
 
     let mut folded = Folded::default();
     let mut all = songs(rows.tracks, kept, &catalog.tracks, &query, &mut folded);
+    all.extend(videos(kept, &catalog.videos, &query, &mut folded));
     all.extend(artists(
         rows.tracks,
         catalog,
@@ -955,7 +1085,62 @@ fn rank_kept(
     all.extend(stations_of(stations, &query, &mut folded));
     order(&mut all);
 
-    all.into_iter().map(|scored| scored.hit).collect()
+    let mut hits: Vec<Hit> = all.into_iter().map(|scored| scored.hit).collect();
+    let mut seen: HashSet<String> = hits.iter().map(Hit::key).collect();
+    for hit in later(kept, &catalog.paged) {
+        if seen.insert(hit.key()) {
+            hits.push(hit);
+        }
+    }
+    hits
+}
+
+/// The hits of later pages, in the provider's order. A song the library keeps is left out, as
+/// it is from the first page.
+fn later(kept: &dyn Fn(&TrackId) -> bool, paged: &Paged) -> Vec<Hit> {
+    let fresh = |track: &&Track| !track.id.as_ref().is_some_and(kept);
+    let songs = paged
+        .tracks
+        .iter()
+        .filter(fresh)
+        .map(|track| Hit::Song(Box::new(track.clone())));
+    let videos = paged
+        .videos
+        .iter()
+        .filter(fresh)
+        .map(|track| Hit::Video(Box::new(track.clone())));
+    let albums = paged.albums.iter().map(|album| {
+        Hit::Album(AlbumHit {
+            id: album.id.clone(),
+            name: album.name.clone(),
+            artists: album.artists.clone(),
+            artist_refs: album.artist_refs.clone(),
+            cover: album.cover.clone(),
+            year: album.year,
+        })
+    });
+    let playlists = paged.playlists.iter().map(|list| {
+        Hit::Playlist(PlaylistHit {
+            id: list.id.clone(),
+            name: list.name.clone(),
+            owner: list.owner.clone(),
+            cover: list.cover.clone(),
+        })
+    });
+    let artists = paged.artists.iter().map(|artist| {
+        Hit::Artist(ArtistHit {
+            name: artist.name.clone(),
+            id: Some(artist.id.clone()),
+            cover: artist.cover.clone(),
+            saved: 0,
+        })
+    });
+    songs
+        .chain(videos)
+        .chain(albums)
+        .chain(playlists)
+        .chain(artists)
+        .collect()
 }
 
 /// The hits of a search the provider ranked across every kind at once: the provider's first row
@@ -1137,6 +1322,40 @@ impl AlbumRow<'_> {
             year: self.year,
         })
     }
+}
+
+/// The provider's videos that fit `query`, ranked by their place in its answer as found songs
+/// are. A video the library keeps is listed among the songs instead.
+fn videos(
+    kept: &dyn Fn(&TrackId) -> bool,
+    catalog: &[Track],
+    query: &Query,
+    folded: &mut Folded,
+) -> Vec<Scored> {
+    let total = catalog.len();
+    let mut scored = Vec::new();
+
+    for (at, track) in catalog.iter().enumerate() {
+        if track.id.as_ref().is_some_and(kept) {
+            continue;
+        }
+        let rank = Some(placed(at, total));
+        let fields = [(TITLE, track.name.as_str()), (ARTIST, &*track.artists)];
+        let Some(score) = favored(fit(&fields, query, folded), rank).max(rank) else {
+            continue;
+        };
+
+        scored.push(Scored {
+            score,
+            popularity: track.popularity,
+            hit: track,
+        });
+    }
+
+    capped(scored)
+        .into_iter()
+        .map(|scored| scored.map(|track| Hit::Video(Box::new(track.clone()))))
+        .collect()
 }
 
 fn albums_of(

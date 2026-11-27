@@ -781,7 +781,9 @@ impl MusicApi for SoundCloudClient {
             albums: Ok(albums),
             playlists: Ok(playlists),
             artists: Ok(artists),
+            videos: Ok(Vec::new()),
             mixed: Some(mixed),
+            more: Default::default(),
         }
     }
 

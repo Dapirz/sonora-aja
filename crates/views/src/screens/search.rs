@@ -46,7 +46,10 @@ const SUGGESTED: usize = 6;
 /// How many placeholder rows stand in while the first suggestions load.
 const SUGGESTED_WAITING: usize = 3;
 const ROW_GAP: f32 = 0.25;
+/// How many rows before the end of a list drawing one asks for the next page.
+const AHEAD: usize = 5;
 const SONGS: &[Kind] = &[Kind::Song, Kind::Radio, Kind::Station];
+const VIDEOS: &[Kind] = &[Kind::Video];
 const ARTISTS: &[Kind] = &[Kind::Artist];
 const RELEASES: &[Kind] = &[Kind::Album, Kind::Playlist];
 use crate::shared::tracks::{PlaybackStatus, playback_status};
@@ -75,7 +78,7 @@ impl HitMenu {
                 .cloned()
                 .map(Self::Radio),
             Hit::Station(station) => Some(Self::Station(station.clone())),
-            Hit::Song(track) => Some(Self::Song(track.clone())),
+            Hit::Song(track) | Hit::Video(track) => Some(Self::Song(track.clone())),
             Hit::Album(album) => Some(Self::Album(album.clone())),
             Hit::Playlist(list) => Some(Self::Playlist(list.clone())),
             Hit::Artist(artist) if artist.id.is_some() => Some(Self::Artist(artist.clone())),
@@ -130,6 +133,7 @@ pub(crate) struct SearchView {
     playback: Entity<Playback>,
     playback_status: PlaybackStatus,
     songs: Entity<Scrollbar>,
+    videos: Entity<Scrollbar>,
     artists: Entity<Scrollbar>,
     albums: Entity<Scrollbar>,
     mixed: Entity<Scrollbar>,
@@ -138,7 +142,7 @@ pub(crate) struct SearchView {
     context_menu: Option<(HitMenu, Point<Pixels>)>,
     focus: FocusHandle,
     cursor: Option<(usize, usize)>,
-    rows: [usize; 3],
+    rows: [usize; 4],
     lead: Rc<Cell<Pixels>>,
 }
 
@@ -238,7 +242,7 @@ impl SearchView {
             this.context_menu = None;
             this.cursor = None;
             this.on_best = false;
-            this.rows = [0; 3];
+            this.rows = [0; 4];
             cx.notify();
         })
         .detach();
@@ -275,6 +279,7 @@ impl SearchView {
             playback,
             playback_status: current_playback,
             songs: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
+            videos: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             artists: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             albums: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
             mixed: cx.new(|_| Scrollbar::new(ScrollHandle::new()).watching(me)),
@@ -283,7 +288,7 @@ impl SearchView {
             context_menu: None,
             focus: cx.focus_handle(),
             cursor: None,
-            rows: [0; 3],
+            rows: [0; 4],
             lead: Rc::new(Cell::new(Pixels::ZERO)),
         }
     }
@@ -821,7 +826,7 @@ impl SearchView {
         let Some(hit) = hit else {
             return;
         };
-        let Hit::Song(track) = &hit else {
+        let (Hit::Song(track) | Hit::Video(track)) = &hit else {
             return;
         };
         let track = track.as_ref().clone();
@@ -836,7 +841,9 @@ impl SearchView {
     /// to the top of the search history.
     fn open_hit(&mut self, hit: Hit, cx: &mut Context<Self>) {
         match hit {
-            Hit::Song(_) | Hit::Radio(_) | Hit::Station(_) => hit.toggle(&self.playback, cx),
+            Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) | Hit::Station(_) => {
+                hit.toggle(&self.playback, cx)
+            }
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) => {
                 hit.remember(cx);
                 hit.open_page(cx);
@@ -973,7 +980,7 @@ impl SearchView {
     /// it would, and hands the keyboard to the page.
     fn transport(&self, hit: &Hit, me: &WeakEntity<Self>, cx: &App) -> Option<(bool, Play)> {
         let playing = match hit {
-            Hit::Song(_) | Hit::Radio(_) => {
+            Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => {
@@ -997,7 +1004,9 @@ impl SearchView {
         let theme = *cx.theme();
         let hit = self.search.read(cx).best()?;
         let (kind, title, artists) = match hit {
-            Hit::Song(track) => (Kind::Song, track.name.clone(), &*track.artist_refs),
+            Hit::Song(track) | Hit::Video(track) => {
+                (hit.kind(), track.name.clone(), &*track.artist_refs)
+            }
             Hit::Artist(artist) => (Kind::Artist, artist.name.clone(), &[][..]),
             Hit::Album(album) => (Kind::Album, album.name.clone(), &album.artist_refs[..]),
             Hit::Playlist(list) => (Kind::Playlist, list.name.clone(), &[][..]),
@@ -1151,6 +1160,7 @@ impl SearchView {
                 };
                 ("search-songs-heading", title, SONGS)
             }
+            Kind::Video => ("search-videos-heading", t!("search-videos"), VIDEOS),
             Kind::Artist => ("search-artists-heading", t!("search-artists"), ARTISTS),
             Kind::Album | Kind::Playlist => (
                 "search-releases-heading",
@@ -1259,6 +1269,7 @@ impl SearchView {
     ) -> AnyElement {
         let (id, bar) = match only {
             [Kind::Song, Kind::Radio, Kind::Station] => ("search-songs", &self.songs),
+            [Kind::Video] => ("search-videos", &self.videos),
             [Kind::Artist] => ("search-artists", &self.artists),
             [Kind::Album, Kind::Playlist] => ("search-albums", &self.albums),
             _ => ("search-all", &self.mixed),
@@ -1292,6 +1303,7 @@ impl SearchView {
         let scroll = bar.read(cx).scroll().clone();
         let me = cx.entity().downgrade();
         let measured = self.lead.clone();
+        let wanted: Vec<Kind> = only.to_vec();
         let deck = Deck::new(format!("{id}-deck"))
             .rows((0..seats.len()).map(|_| row))
             .gap(theme.font_size * ROW_GAP)
@@ -1308,6 +1320,13 @@ impl SearchView {
                 let Some(&(at, place)) = seats.get(index) else {
                     return div().into_any_element();
                 };
+                // A row near the end coming into reach asks for the next page, as the list
+                // nears its end rather than once it is there.
+                let search = view.read(cx).search.clone();
+                if index + AHEAD >= seats.len() && search.read(cx).has_more(&wanted) {
+                    let wanted = wanted.clone();
+                    cx.defer(move |cx| search.update(cx, |search, cx| search.more(&wanted, cx)));
+                }
                 let this = view.read(cx);
                 let Some(hit) = this.result_hits(combined, cx).get(at) else {
                     return div().into_any_element();
@@ -1352,7 +1371,7 @@ fn stacked(window: &Window, cx: &App) -> bool {
 fn columns(stacked: bool) -> usize {
     match stacked {
         true => 1,
-        false => 3,
+        false => 4,
     }
 }
 
@@ -1360,7 +1379,8 @@ fn kinds(column: usize, stacked: bool) -> &'static [Kind] {
     match (stacked, column) {
         (true, _) => &Kind::ALL,
         (false, 0) => SONGS,
-        (false, 1) => ARTISTS,
+        (false, 1) => VIDEOS,
+        (false, 2) => ARTISTS,
         _ => RELEASES,
     }
 }
@@ -1368,8 +1388,9 @@ fn kinds(column: usize, stacked: bool) -> &'static [Kind] {
 fn column_of(only: &[Kind]) -> usize {
     match only {
         [Kind::Song, Kind::Radio, Kind::Station] => 0,
-        [Kind::Artist] => 1,
-        [Kind::Album, Kind::Playlist] => 2,
+        [Kind::Video] => 1,
+        [Kind::Artist] => 2,
+        [Kind::Album, Kind::Playlist] => 3,
         _ => 0,
     }
 }
@@ -1377,11 +1398,12 @@ fn column_of(only: &[Kind]) -> usize {
 fn seat(kind: Kind) -> usize {
     match kind {
         Kind::Song => 0,
-        Kind::Artist => 1,
-        Kind::Album => 2,
-        Kind::Playlist => 3,
-        Kind::Radio => 4,
-        Kind::Station => 5,
+        Kind::Video => 1,
+        Kind::Artist => 2,
+        Kind::Album => 3,
+        Kind::Playlist => 4,
+        Kind::Radio => 5,
+        Kind::Station => 6,
     }
 }
 
@@ -1397,7 +1419,10 @@ fn pressed(
     move |_, window, cx| {
         me.update(cx, |this, cx| {
             hit.enter(&this.playback, cx);
-            if matches!(hit, Hit::Song(_) | Hit::Radio(_) | Hit::Station(_)) {
+            if matches!(
+                hit,
+                Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) | Hit::Station(_)
+            ) {
                 this.leave_field(window, cx);
             }
         })
@@ -1471,7 +1496,7 @@ fn artist_of(hit: &ArtistHit, cx: &App) -> SavedArtist {
 
 fn cover(hit: &Hit) -> Option<String> {
     match hit {
-        Hit::Song(track) => track.cover.as_deref().map(str::to_owned),
+        Hit::Song(track) | Hit::Video(track) => track.cover.as_deref().map(str::to_owned),
         Hit::Artist(artist) => artist.cover.clone(),
         Hit::Album(album) => album.cover.clone(),
         Hit::Playlist(list) => list.cover.clone(),
@@ -1574,6 +1599,8 @@ impl Render for SearchView {
                     .min_h_0()
                     .map(|this| gutter.pad(this))
                     .child(self.column(Kind::Song, window, cx))
+                    .child(Separator::vertical())
+                    .child(self.column(Kind::Video, window, cx))
                     .child(Separator::vertical())
                     .child(self.column(Kind::Artist, window, cx))
                     .child(Separator::vertical())

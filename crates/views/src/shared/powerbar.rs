@@ -333,7 +333,7 @@ impl Powerbar {
         let Some(hit) = self.target() else {
             return;
         };
-        let Hit::Song(track) = &hit else {
+        let (Hit::Song(track) | Hit::Video(track)) = &hit else {
             return;
         };
         let track = track.as_ref().clone();
@@ -362,7 +362,7 @@ impl Powerbar {
     /// Whether `hit` is what plays right now, which turns its play button into pause.
     fn playing(&self, hit: &Hit, cx: &App) -> bool {
         match hit {
-            Hit::Song(_) | Hit::Radio(_) => {
+            Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
             _ => hit
@@ -502,9 +502,11 @@ impl Powerbar {
     fn hints(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
         let target = self.target();
-        let song = matches!(target, Some(Hit::Song(_)));
+        let song = matches!(target, Some(Hit::Song(_) | Hit::Video(_)));
         let enter = match target {
-            Some(Hit::Song(_) | Hit::Radio(_) | Hit::Station(_)) => t!("common-play"),
+            Some(Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) | Hit::Station(_)) => {
+                t!("common-play")
+            }
             Some(_) => t!("powerbar-open"),
             None => t!("search-submit"),
         };

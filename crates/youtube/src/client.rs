@@ -13,8 +13,9 @@ use music::features::{
 };
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Comment, Feed,
-    Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail, RadioSeed,
-    SUGGESTIONS, SavedArtist, SkipSegment, Track, UserProfile, escape,
+    Found, Genre, GenreDetail, HomeFeed, MediaKind, MusicApi, Pages, Playlist, PlaylistDetail,
+    RadioSeed, SUGGESTIONS, SavedArtist, SearchKind, SearchPart, SkipSegment, Track, UserProfile,
+    escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
@@ -530,35 +531,67 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn search(&self, query: &str) -> Result<Vec<Track>> {
-        Ok(search::tracks(&self.api, query)
-            .await?
-            .into_iter()
-            .map(wire::track)
-            .collect())
+        self.search_one(query, SearchKind::Tracks).await.tracks
+    }
+
+    async fn search_videos(&self, query: &str) -> Result<Vec<Track>> {
+        self.search_one(query, SearchKind::Videos).await.videos
     }
 
     async fn search_albums(&self, query: &str) -> Result<Vec<Album>> {
-        Ok(self
-            .api
-            .search_albums_with(query, false)
-            .await?
-            .into_iter()
-            .map(wire::album)
-            .collect())
+        self.search_one(query, SearchKind::Albums).await.albums
     }
 
     async fn search_artists(&self, query: &str) -> Result<Vec<SavedArtist>> {
-        subscriptions::search(&self.api, query).await
+        self.search_one(query, SearchKind::Artists).await.artists
     }
 
     async fn search_playlists(&self, query: &str) -> Result<Vec<Playlist>> {
-        Ok(self
-            .api
-            .search_playlists_with(query, false)
-            .await?
-            .into_iter()
-            .map(|playlist| wire::playlist(playlist, false, false))
-            .collect())
+        self.search_one(query, SearchKind::Playlists)
+            .await
+            .playlists
+    }
+
+    /// Every kind at once, each a filtered search of its own so each can go on page by page.
+    async fn search_all(&self, query: &str) -> Found {
+        let (preview, _) = tokio::sync::mpsc::channel(1);
+        self.search_with_preview(query, preview).await
+    }
+
+    async fn search_with_preview(
+        &self,
+        query: &str,
+        preview: tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Found {
+        let (tracks, videos, albums, playlists, artists) = futures::join!(
+            self.search_handed(query, SearchKind::Tracks, &preview),
+            self.search_handed(query, SearchKind::Videos, &preview),
+            self.search_handed(query, SearchKind::Albums, &preview),
+            self.search_handed(query, SearchKind::Playlists, &preview),
+            self.search_handed(query, SearchKind::Artists, &preview),
+        );
+        let more = [
+            tracks.more,
+            videos.more,
+            albums.more,
+            playlists.more,
+            artists.more,
+        ];
+        Found {
+            tracks: tracks.tracks,
+            videos: videos.videos,
+            albums: albums.albums,
+            playlists: playlists.playlists,
+            artists: artists.artists,
+            mixed: None,
+            more: more.into_iter().flatten().collect(),
+        }
+    }
+
+    async fn search_more(&self, kind: SearchKind, token: &str) -> Result<Found> {
+        let mut found = Found::empty();
+        search::file(&mut found, kind, Ok(search::more(&self.api, token).await?));
+        Ok(found)
     }
 
     async fn home(&self) -> Result<HomeFeed> {
@@ -860,6 +893,35 @@ pub(crate) fn library_playlist(source: ytmusic::Playlist, account: &str) -> Opti
 fn name_owned_playlist(playlist: &mut Playlist, account: &str) {
     if playlist.owned && playlist.owner.is_empty() {
         playlist.owner = account.to_owned();
+    }
+}
+
+impl YouTubeClient {
+    /// The first page of `kind` alone for `query`, for a caller after one kind.
+    async fn search_one(&self, query: &str, kind: SearchKind) -> Found {
+        let mut found = Found::empty();
+        search::file(
+            &mut found,
+            kind,
+            search::first(&self.api, query, kind).await,
+        );
+        found
+    }
+
+    /// [`search_one`](Self::search_one), with what it found also sent to `preview`.
+    async fn search_handed(
+        &self,
+        query: &str,
+        kind: SearchKind,
+        preview: &tokio::sync::mpsc::Sender<SearchPart>,
+    ) -> Found {
+        let found = self.search_one(query, kind).await;
+        if let Some(part) = search::part(&found, kind)
+            && !preview.is_closed()
+        {
+            preview.send(part).await.ok();
+        }
+        found
     }
 }
 

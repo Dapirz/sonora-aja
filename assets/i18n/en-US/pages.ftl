@@ -185,6 +185,7 @@ genre-featured = Featured
 search-best-match = Best match
 search-no-matches = No matches
 search-results = Results
+search-videos = Videos
 search-artists = Artists
 search-albums-playlists = Albums & playlists
 search-songs-stations = Songs & radio stations

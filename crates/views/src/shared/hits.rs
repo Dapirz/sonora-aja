@@ -73,20 +73,25 @@ impl HitCard for Hit {
         let local = self.marks_local(cx);
         let meta = subtitle(self, place, compact, theme);
         let card = match self {
-            Hit::Song(track) => Card::new(("song", place), track.name.clone())
-                .cover(track.cover.as_deref().map(str::to_owned))
-                .fallback("icons/music.svg")
-                .when(current, |card| card.tint(theme.primary))
-                .when(track.explicit, |card| card.explicit())
-                .trailing(
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_size(theme.text(Text::Small))
-                        .text_color(theme.muted_foreground)
-                        .font_features(tabular())
-                        .child(clock(track.duration)),
-                ),
+            Hit::Song(track) | Hit::Video(track) => {
+                Card::new((noun_id(self), place), track.name.clone())
+                    .cover(track.cover.as_deref().map(str::to_owned))
+                    .fallback(match self {
+                        Hit::Video(_) => "icons/tv.svg",
+                        _ => "icons/music.svg",
+                    })
+                    .when(current, |card| card.tint(theme.primary))
+                    .when(track.explicit, |card| card.explicit())
+                    .trailing(
+                        div()
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground)
+                            .font_features(tabular())
+                            .child(clock(track.duration)),
+                    )
+            }
             Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
                 .cover(artist.cover.clone())
                 .fallback(ui::PinKind::Artist.icon())
@@ -121,7 +126,7 @@ impl HitCard for Hit {
 
     fn meta(&self, compact: bool) -> SharedString {
         match self {
-            Hit::Song(track) => SharedString::from(track.artists.clone()),
+            Hit::Song(track) | Hit::Video(track) => SharedString::from(track.artists.clone()),
             Hit::Album(album) => SharedString::from(album.artists.clone()),
             Hit::Artist(artist) => match compact {
                 true => Kind::Artist.noun(),
@@ -152,7 +157,9 @@ impl HitActions for Hit {
     fn enter(&self, playback: &Entity<Playback>, cx: &mut App) {
         self.remember(cx);
         match self {
-            Hit::Song(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
+            Hit::Song(track) | Hit::Video(track) => {
+                playback.update(cx, |playback, cx| playback.play_radio(track, cx))
+            }
             Hit::Radio(station) => tune_all(&station.track(), cx),
             Hit::Station(_) => self.toggle(playback, cx),
             _ => self.open_page(cx),
@@ -165,10 +172,12 @@ impl HitActions for Hit {
             .plays()
             .is_some_and(|id| Some(id) == playback_status(playback, cx).0);
         match self {
-            Hit::Song(track) => playback.update(cx, |playback, cx| match current {
-                true => playback.toggle_play(cx),
-                false => playback.play_radio(track, cx),
-            }),
+            Hit::Song(track) | Hit::Video(track) => {
+                playback.update(cx, |playback, cx| match current {
+                    true => playback.toggle_play(cx),
+                    false => playback.play_radio(track, cx),
+                })
+            }
             Hit::Radio(station) => match current {
                 true => playback.update(cx, |playback, cx| playback.toggle_play(cx)),
                 false => tune_all(&station.track(), cx),
@@ -183,7 +192,7 @@ impl HitActions for Hit {
 
     fn open_page(&self, cx: &mut App) {
         let destination = match self {
-            Hit::Song(track) => track
+            Hit::Song(track) | Hit::Video(track) => track
                 .id
                 .as_ref()
                 .map(|id| Destination::Song(id.to_string().into())),
@@ -203,7 +212,7 @@ impl HitActions for Hit {
 
     fn plays(&self) -> Option<TrackId> {
         match self {
-            Hit::Song(track) => track.id.clone(),
+            Hit::Song(track) | Hit::Video(track) => track.id.clone(),
             Hit::Radio(station) => station.track().id,
             Hit::Artist(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
         }
@@ -211,7 +220,7 @@ impl HitActions for Hit {
 
     fn origin(&self) -> Option<Origin> {
         match self {
-            Hit::Song(_) | Hit::Radio(_) => None,
+            Hit::Song(_) | Hit::Video(_) | Hit::Radio(_) => None,
             Hit::Artist(artist) => {
                 Some(Origin::artist(artist.id.clone()?).named(artist.name.clone()))
             }
@@ -228,6 +237,7 @@ impl KindName for Kind {
     fn noun(self) -> SharedString {
         match self {
             Kind::Song => t!("kind-song"),
+            Kind::Video => t!("kind-video"),
             Kind::Artist => t!("kind-artist"),
             Kind::Album => t!("kind-album"),
             Kind::Playlist => t!("kind-playlist"),
@@ -258,9 +268,9 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
 
     let muted = theme.muted_foreground;
     let (kind, id, artists, fallback) = match hit {
-        Hit::Song(track) => (
-            Kind::Song,
-            format!("song-artist-{place}"),
+        Hit::Song(track) | Hit::Video(track) => (
+            hit.kind(),
+            format!("{}-artist-{place}", noun_id(hit)),
             &*track.artist_refs,
             SharedString::from(track.artists.clone()),
         ),
@@ -314,4 +324,13 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             this.child(div().flex_none().child(BULLET)).child(album)
         })
         .into_any_element()
+}
+
+/// The stem of a track hit's element ids, kept apart for songs and videos so the two columns
+/// never share an id.
+fn noun_id(hit: &Hit) -> &'static str {
+    match hit {
+        Hit::Video(_) => "video",
+        _ => "song",
+    }
 }
