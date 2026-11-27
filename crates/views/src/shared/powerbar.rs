@@ -774,7 +774,9 @@ fn origin_of(hit: &Hit) -> Option<Origin> {
 fn enter_hit(hit: &Hit, playback: &Entity<Playback>, cx: &mut App) {
     hit.remember(cx);
     match hit {
-        Hit::Song(track) | Hit::Video(track) => playback.update(cx, |playback, cx| playback.play_radio(track, cx)),
+        Hit::Song(track) | Hit::Video(track) => {
+            playback.update(cx, |playback, cx| playback.play_radio(track, cx))
+        }
         Hit::Station(station) => tune_all(&station.track(), cx),
         _ => navigate_hit(hit, cx),
     }

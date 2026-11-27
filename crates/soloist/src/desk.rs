@@ -595,6 +595,7 @@ impl Desk {
             return self.emit(PlaybackEvent::Unavailable {
                 id: Some(id),
                 timed_out: false,
+                reason: "the track is not a spotify track".to_owned(),
             });
         };
         self.seeking = false;
@@ -848,6 +849,7 @@ impl Desk {
             self.emit(PlaybackEvent::Unavailable {
                 id: Some(want.id),
                 timed_out: false,
+                reason: "soloist refused the track".to_owned(),
             });
         }
     }

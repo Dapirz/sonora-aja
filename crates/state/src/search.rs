@@ -8,8 +8,8 @@ use anyhow::Result;
 use gpui::{App, Context, Entity, Task};
 use music::link::{self, Linked};
 use music::{
-    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchKind, SearchPart, Track,
-    TrackId,
+    Album, ArtistRef, Found, MusicApi, Playlist, RadioStation, SavedArtist, SearchKind, SearchPart,
+    Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::task::AbortHandle;
@@ -123,7 +123,9 @@ impl Hit {
     /// not keep such a hit.
     pub fn id(&self) -> Option<Cow<'_, str>> {
         match self {
-            Hit::Song(track) | Hit::Video(track) => track.id.as_ref().map(|id| Cow::Owned(id.to_string())),
+            Hit::Song(track) | Hit::Video(track) => {
+                track.id.as_ref().map(|id| Cow::Owned(id.to_string()))
+            }
             Hit::Artist(artist) => artist.id.as_deref().map(Cow::Borrowed),
             Hit::Album(album) => Some(Cow::Borrowed(&album.id)),
             Hit::Playlist(list) => Some(Cow::Borrowed(&list.id)),
@@ -463,9 +465,12 @@ impl Search {
 
     /// Whether the provider has a further page of any of `kinds`, or one is on its way.
     pub fn has_more(&self, kinds: &[Kind]) -> bool {
-        kinds.iter().filter_map(|kind| kind.searched()).any(|searched| {
-            self.more.contains_key(&searched) || self.paging.contains_key(&searched)
-        })
+        kinds
+            .iter()
+            .filter_map(|kind| kind.searched())
+            .any(|searched| {
+                self.more.contains_key(&searched) || self.paging.contains_key(&searched)
+            })
     }
 
     /// Asks the provider for the next page of each of `kinds` that has one and is not already
@@ -737,7 +742,11 @@ impl Search {
             .filter_map(|hit| match hit {
                 Hit::Artist(artist) if artist.cover.is_none() => artist.id.clone(),
                 Hit::Artist(_) => None,
-                Hit::Song(_) | Hit::Video(_) | Hit::Album(_) | Hit::Playlist(_) | Hit::Station(_) => None,
+                Hit::Song(_)
+                | Hit::Video(_)
+                | Hit::Album(_)
+                | Hit::Playlist(_)
+                | Hit::Station(_) => None,
             })
             .filter(|id| !self.portraits.urls.contains_key(id))
             .collect();
