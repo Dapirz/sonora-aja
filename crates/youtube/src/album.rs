@@ -13,6 +13,10 @@ use crate::search;
 /// How many of the search's first hits are weighed. Further down, a match is more likely
 /// another recording of the same song.
 const WEIGHED: usize = 5;
+/// How many of a video search's first hits are weighed for a song's music video. Lyric,
+/// karaoke and cover uploads often rank above the official video, and they are left out by the
+/// artist check, so the search looks further down than for a song.
+const VIDEOS_WEIGHED: usize = 10;
 /// How much longer than its song a music video may run, at the least: an intro or a skit.
 const LONGER: Duration = Duration::from_secs(30);
 
@@ -71,7 +75,7 @@ pub async fn video(api: &YtMusic, song: &Track) -> Result<Option<Track>> {
     Ok(found
         .videos?
         .into_iter()
-        .take(WEIGHED)
+        .take(VIDEOS_WEIGHED)
         .find(|hit| hit.album_id.is_none() && same_song(hit, song)))
 }
 
