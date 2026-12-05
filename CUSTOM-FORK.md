@@ -35,15 +35,17 @@ If `upstream` is missing: `git remote add upstream https://github.com/sonorahq/s
 
 ## 2. The custom features
 
-Five commits on top of the upstream tag, oldest first. Their messages start with:
+Six code commits on top of the upstream tag, oldest first, plus the commit that adds this
+file. Their messages start with:
 
 1. `feat(views): list youtube music videos apart and load more search results`
 2. `fix(playback): stop asking youtube for a premium stream once it offers none`
 3. `feat(playback): wait for the network, retry failed songs and list playback problems`
 4. `feat(playback): play music videos as their album versions, with a switch back`
 5. `feat(playback): offer the music video of any song, not only of a swapped one`
+6. `fix(youtube): look further down the videos for a song's music video`
 
-(plus the commit that adds this file). What each does and where it lives:
+(the commit that adds this file sits between 5 and 6). What each does and where it lives:
 
 ### 2.1 Videos column and load more in search (commit 1)
 - YouTube Music search shows a **Videos** column next to Songs (4 columns on wide windows:
@@ -89,7 +91,7 @@ Five commits on top of the upstream tag, oldest first. Their messages start with
   `reason`), `crates/views/src/screens/settings/{mod,playback}.rs` (`Slot::PlaybackProblems`,
   `problems_row`), strings `settings-problem*`, `problem-*`, `toast-waiting-for-network`.
 
-### 2.4 Music videos play as their album versions (commits 4 and 5)
+### 2.4 Music videos play as their album versions (commits 4, 5 and 6)
 - A music video that turns up in a playlist, radio or queue plays as its album version (the
   plain YouTube Music song) when a **sure match** is found: same title once video marks such as
   "(Official Video)" and "Artist - " are removed, every artist credited, and a length that fits.
@@ -97,6 +99,9 @@ Five commits on top of the upstream tag, oldest first. Their messages start with
   with a known pair: TV icon = play the video, music-note icon = play the album version.
 - A video the user picks from search's Videos column stays a video (`keep_as_video`).
 - Setting: Settings → Playback → **Play music videos as songs** (on by default).
+- A song's MV is looked for in the first `VIDEOS_WEIGHED` (10) video hits: lyric, karaoke and
+  cover uploads often rank above the official video (seen with "the cure", where it was 6th),
+  and the artist check leaves them out. Album versions use the first `WEIGHED` (5) song hits.
 - Files: `crates/youtube/src/album.rs` (matching: `version`, `video`, `same_song`),
   `crates/youtube/src/client.rs` (`counterpart` with a per-id cache `versions`),
   `crates/music/src/lib.rs` (`MusicApi::counterpart`), `crates/state/src/playback.rs`
