@@ -169,15 +169,33 @@ Check it starts: open the "Sonora (custom)" shortcut and look for
 `ERROR` lines.
 
 ### 3.5 Verify the features in the app
+Check with the installed release build (`D:\Apps\Sonora\sonora.exe`), not a debug one.
+
 1. Search something (window maximized): four columns, a **Videos** column, more rows load when
    a column is scrolled to its end.
-2. Play a song with a known music video: a TV button appears beside the lyrics button; it
-   switches to the video and back. A music video added with "Play next" plays as its album
+2. Play a song with a known music video (for example "the cure" by Olivia Rodrigo) by
+   skipping or picking it, not by resuming a restored song (a resumed song is not looked up):
+   a TV button appears between Sessions and Lyrics; it switches to the video and back. A music video added with "Play next" plays as its album
    version (log: `… plays as its album version, …`).
 3. Settings → Playback: **Play music videos as songs** and **Playback problems** exist.
 4. The first song of a run may take ~10 s (the one Premium ask); the next ones start in ~0.5 s.
 
-### 3.6 Push
+### 3.6 Free the disk space
+Rust build output lives in `target/` and grows fast: a debug build alone took **28.5 GB**.
+- Test with the **release** build where you can (`target/release`, then copied to
+  `D:\Apps\Sonora`). Build a debug one (`cargo build -p sonora`) only when a quick edit-and-run
+  loop is worth it.
+- When the update is done and the app is replaced, remove the debug output:
+  ```sh
+  cargo clean --profile dev        # deletes target/debug
+  ```
+- Keep `target/release` (about 6 GB): it holds the compiled dependencies, so the next update's
+  release build takes about 5 minutes instead of 15. If disk space matters more,
+  `cargo clean` removes all of `target/`; nothing is lost, the next build is just slower.
+- Screenshots or other scratch files made while testing go outside the repository, or are
+  deleted before you finish.
+
+### 3.7 Push
 ```sh
 git push --force-with-lease origin feat/album-versions-of-music-videos
 ```
