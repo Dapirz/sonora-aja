@@ -22,7 +22,7 @@ commits) still apply to every change. This file only adds what is specific to th
 | `upstream` | `https://github.com/sonorahq/sonora` (official Sonora, read-only for us) |
 | Custom branch | `feat/album-versions-of-music-videos` (holds **every** custom commit) |
 | `main` | mirrors official Sonora; never commit custom work to it |
-| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.52.0` |
+| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.53.0` |
 
 The owner runs a release build of the custom branch, installed at `D:\Apps\Sonora\sonora.exe`
 and opened from the Start menu shortcut **"Sonora (custom)"**. Data (account, library, settings)
@@ -64,7 +64,10 @@ file. Their messages start with:
   - `crates/state/src/search.rs`: `Kind::Video`, `Hit::Video`, `Catalog.videos`, `Paged`
     (later pages), `Search::more` / `has_more`, `videos()` ranking, `later()`.
   - `crates/views/src/screens/search.rs`: the Videos column, `VIDEOS`, 4-column layout,
-    `AHEAD` (rows from the end that trigger the next page), `noun_id`.
+    `AHEAD` (rows from the end that trigger the next page).
+  - `crates/views/src/shared/hits.rs` (since v0.53.0): how a hit is drawn and played
+    (`HitCard`, `HitActions`, `KindName`); `Hit::Video` beside `Hit::Song` in every arm,
+    a TV fallback icon, `noun_id`, `kind-video`.
   - `crates/views/src/shared/powerbar.rs`, `shared/pins.rs`, `state/src/control.rs`: treat
     `Hit::Video` like a song.
   - Strings: `search-videos`, `kind-video` in `assets/i18n/{en-US,id}/{pages,common}.ftl`.
@@ -95,8 +98,9 @@ file. Their messages start with:
 - A music video that turns up in a playlist, radio or queue plays as its album version (the
   plain YouTube Music song) when a **sure match** is found: same title once video marks such as
   "(Official Video)" and "Artist - " are removed, every artist credited, and a length that fits.
-- A **Song/Video button** in the player bar (between Sessions and Lyrics) appears for any track
-  with a known pair: TV icon = play the video, music-note icon = play the album version.
+- A **Song/Video button** in the player bar appears for any track with a known pair: TV icon =
+  play the video, music-note icon = play the album version. Since v0.53.0 it sits first in the
+  player bar's button group, before the buttons the user arranges (it is not one of them).
 - A video the user picks from search's Videos column stays a video (`keep_as_video`).
 - Setting: Settings → Playback → **Play music videos as songs** (on by default).
 - A song's MV is looked for in the first `VIDEOS_WEIGHED` (10) video hits: lyric, karaoke and
@@ -107,9 +111,10 @@ file. Their messages start with:
   `crates/music/src/lib.rs` (`MusicApi::counterpart`), `crates/state/src/playback.rs`
   (`Version`, `Versions`, `album_lookup`, `play_as_album`, `pair`, `version`,
   `switch_version`, `keep_as_video`, `kept_videos`, `pairing`), `crates/state/src/settings.rs`
-  (`album_versions`), `crates/views/src/chrome/player_bar.rs` (the button),
+  (`album_versions`), `crates/views/src/chrome/player_bar.rs` (`version_button`),
   `crates/views/src/screens/settings/playback.rs` (`album_versions_row`),
-  `crates/views/src/screens/search.rs` and `shared/powerbar.rs` (`keep_as_video` calls),
+  `crates/views/src/shared/hits.rs` (`keep_as_video` in `enter` and `toggle`, which the
+  search page and quick search both use),
   strings `player-play-video`, `player-play-song`, `settings-album-versions*`.
 
 ---
@@ -175,7 +180,7 @@ Check with the installed release build (`D:\Apps\Sonora\sonora.exe`), not a debu
    a column is scrolled to its end.
 2. Play a song with a known music video (for example "the cure" by Olivia Rodrigo) by
    skipping or picking it, not by resuming a restored song (a resumed song is not looked up):
-   a TV button appears between Sessions and Lyrics; it switches to the video and back. A music video added with "Play next" plays as its album
+   a TV button appears in the player bar, left of the other buttons; it switches to the video and back. A music video added with "Play next" plays as its album
    version (log: `… plays as its album version, …`).
 3. Settings → Playback: **Play music videos as songs** and **Playback problems** exist.
 4. The first song of a run may take ~10 s (the one Premium ask); the next ones start in ~0.5 s.
@@ -232,6 +237,12 @@ Upstream keeps changing the same areas. Expect these again:
 | ids everywhere (v0.52.0) | Track ids became `music::TrackId` (`Track.id: Option<TrackId>`); `music::is_local_id` is gone. | Use `TrackId`: `id.plays_locally()`, `id.is_station()`, `track.id.as_ref()` instead of `as_deref()`, `Versions::holds(&TrackId)`, `kept_videos: HashSet<TrackId>`, the YouTube cache `HashMap<TrackId, Option<Track>>`, `play_as_album` returns `TrackId`. Never pair or swap a local file or a radio station. |
 | `crates/youtube/src/playback.rs` (v0.52.0) | The `Factory` struct became `pub fn factory(api) -> Arc<dyn PlaybackFactory>` built on `engine::factory`, and the bitrate ceiling is read per load from `ask.quality`. | Create the `premium` flag once inside `factory()` and clone it into each `YouTube { … premium }`; pass it to `attempt_open(&api, &media, id, ceiling, &premium, shelf)`. As of ytmusic-rs `f625709` the Premium ask still comes first, so this fix is still needed. |
 | `crates/soloist/src/desk.rs` | New code builds `PlaybackEvent::Unavailable` without our `reason` field. | Add `reason: "…".to_owned()` to each. |
+| `crates/views/src/screens/search.rs`, `shared/powerbar.rs` (v0.53.0) | Upstream moved the hit card, `meta`, `noun`, `tag`, `enter`, `toggle`, `open_page`, `plays` and `origin` into `crates/views/src/shared/hits.rs` as traits on `Hit`. | Take upstream's side in both files (only add `Hit::Video` to the arms left there) and port our arms into `hits.rs`: `Hit::Song(track) \| Hit::Video(track)`, `Kind::Video => t!("kind-video")`, the TV fallback, `noun_id`, and `keep_as_video` before `play_radio` in `enter`/`toggle`. |
+| `crates/views/src/chrome/player_bar.rs` (v0.53.0) | The fixed `side_buttons` became `items()`, drawn from the user's arrangement (`panels::items(Slot::Player)`). | Take upstream's `items()` and add `.children(self.version_button(cx))` before `panels::lay_out(…)`; `version_button` returns `Option<Button>`. |
+| `crates/views/src/screens/settings/playback.rs` (v0.53.0) | Rows are built with `Row::switch(label, switch).into_any_element()`; `ui::spoken` and `cells::relative_stamp` are gone. | `album_versions_row` uses `Row::switch`; the empty problems list uses `div().child(Label::new(…).spoken(id))`; times use `crate::shared::format::relative_stamp`. Keep upstream's new rows (e.g. Block AI music) next to ours. |
+| `crates/state/src/settings.rs` (v0.53.0) | Upstream added `skip_ai_music` where we added `album_versions`. | Keep both fields and both defaults. |
+| `crates/youtube/src/wire.rs` (v0.53.0) | `wire::track` lost its index argument. | `search.rs` `tracks()` maps with `.map(wire::track)`. |
+| ids and strings (v0.53.0) | Album, artist and playlist ids became `music::ItemId`; `Track.artists` is no longer a `String`. | Take upstream's `id.as_str()` / `.text()` forms; ranking fields use `&*track.artists`; `PlaybackProblem.artists` is filled with `track.artists.to_string()`. |
 
 If something new conflicts: understand upstream's change first (`git show vNEW:<path>`), keep
 it, and re-apply the custom behaviour on top of it. Re-read section 2 for what must survive.
