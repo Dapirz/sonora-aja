@@ -22,7 +22,7 @@ commits) still apply to every change. This file only adds what is specific to th
 | `upstream` | `https://github.com/sonorahq/sonora` (official Sonora, read-only for us) |
 | Custom branch | `feat/album-versions-of-music-videos` (holds **every** custom commit) |
 | `main` | mirrors official Sonora; never commit custom work to it |
-| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.53.0` |
+| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.54.0` |
 
 The owner runs a release build of the custom branch, installed at `D:\Apps\Sonora\sonora.exe`
 and opened from the Start menu shortcut **"Sonora (custom)"**. Data (account, library, settings)
@@ -56,10 +56,12 @@ file. Their messages start with:
   - `crates/music/src/models.rs`: `SearchKind`, `Found.videos`, `Found.more`, `Found::empty()`.
   - `crates/music/src/lib.rs`: `MusicApi::search_videos`, `MusicApi::search_more`; the default
     `search_all` also asks `search_videos` and fills `videos` and `more`.
+    `SearchPart::Videos` previews that column while the other kinds load (since v0.54.0).
   - `crates/youtube/src/search.rs`: filtered search per kind (`first`), continuation (`more`,
     body `{"continuation": token}`), and `file()` which fills one kind of a `Found`.
-  - `crates/youtube/src/client.rs`: `search_all` override (five filtered searches),
-    `search_more`, `search_one`.
+  - `crates/youtube/src/client.rs`: `search_with_preview` override (five filtered searches, each
+    previewed as it lands; `search_all` goes through it), `search_more`, `search_one`,
+    `search_handed`.
   - `crates/youtube/src/subscriptions.rs`: `saved_artist` made `pub(crate)`.
   - `crates/state/src/search.rs`: `Kind::Video`, `Hit::Video`, `Catalog.videos`, `Paged`
     (later pages), `Search::more` / `has_more`, `videos()` ranking, `later()`.
@@ -111,7 +113,8 @@ file. Their messages start with:
   `crates/music/src/lib.rs` (`MusicApi::counterpart`), `crates/state/src/playback.rs`
   (`Version`, `Versions`, `album_lookup`, `play_as_album`, `pair`, `version`,
   `switch_version`, `keep_as_video`, `kept_videos`, `pairing`), `crates/state/src/settings.rs`
-  (`album_versions`), `crates/views/src/chrome/player_bar.rs` (`version_button`),
+  (`album_versions`, in the `[playback]` table of `settings.toml` since v0.54.0),
+  `crates/state/src/settings/legacy-keys.json` (moves the old `settings.json` key over), `crates/views/src/chrome/player_bar.rs` (`version_button`),
   `crates/views/src/screens/settings/playback.rs` (`album_versions_row`),
   `crates/views/src/shared/hits.rs` (`keep_as_video` in `enter` and `toggle`, which the
   search page and quick search both use),
@@ -243,6 +246,10 @@ Upstream keeps changing the same areas. Expect these again:
 | `crates/state/src/settings.rs` (v0.53.0) | Upstream added `skip_ai_music` where we added `album_versions`. | Keep both fields and both defaults. |
 | `crates/youtube/src/wire.rs` (v0.53.0) | `wire::track` lost its index argument. | `search.rs` `tracks()` maps with `.map(wire::track)`. |
 | ids and strings (v0.53.0) | Album, artist and playlist ids became `music::ItemId`; `Track.artists` is no longer a `String`. | Take upstream's `id.as_str()` / `.text()` forms; ranking fields use `&*track.artists`; `PlaybackProblem.artists` is filled with `track.artists.to_string()`. |
+| `crates/music/src/lib.rs`, `crates/youtube/src/client.rs` (v0.54.0) | The default `search_with_preview` no longer calls `search_all`: it runs four searches through `Found::streamed`, which knows no videos and no next pages. The new `suggest` calls it too. | YouTube must override `search_with_preview` itself, or the Videos column and load more vanish without an error. `Found::streamed` fills `videos: Ok(Vec::new())` and `more: HashMap::new()`. |
+| `crates/music/src/models.rs`, `state/src/search.rs`, `state/src/control.rs` (v0.54.0) | `Found` and `Catalog` gained `mixed` (one ranking across every kind, for SoundCloud suggestions) where we added `more` / `paged`. | Keep both fields. New `Found { … }` literals (`crates/soundcloud/src/api.rs`) need `videos` and `more`. Spotify's own `with_preview` is gone, so take upstream's side there. New `match hit` in `Hit::peek` needs `Hit::Video`. |
+| `crates/state/src/settings.rs` (v0.54.0) | Settings moved from one flat `settings.json` to tables in `settings.toml`. | Take upstream's side, put `album_versions` in the `Playback` table struct and its `Default`, read it as `self.values.playback.album_versions`, and add it to `settings/legacy-keys.json`. |
+| `crates/state/src/playback.rs` (v0.54.0) | Upstream added `unavailable()` where our `note()` / `album_lookup()` start, and counts `fails` / `given_up` when a song is given up on. | Keep both. The counting stays in the last `Unavailable` arm, after our network wait and retries, so a Session only hears of a song once we gave up on it. |
 
 If something new conflicts: understand upstream's change first (`git show vNEW:<path>`), keep
 it, and re-apply the custom behaviour on top of it. Re-read section 2 for what must survive.
@@ -262,4 +269,7 @@ it, and re-apply the custom behaviour on top of it. Re-read section 2 for what m
   not in this repository. Do not patch it here; work around it in `crates/youtube`.
 - YouTube **live streams** do not play (they need continuous HLS/DASH segment fetching, which
   the engine does not have). That is a known limit, not a regression.
+- The first start of v0.54.0 or later moves `%APPDATA%\sonora\settings.json` into `settings.toml`
+  and renames the old file to `settings.json.old`. Going back to an older build means renaming
+  it back.
 - Never log or print cookies, tokens or stream URLs.
