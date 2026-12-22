@@ -22,7 +22,7 @@ commits) still apply to every change. This file only adds what is specific to th
 | `upstream` | `https://github.com/sonorahq/sonora` (official Sonora, read-only for us) |
 | Custom branch | `feat/album-versions-of-music-videos` (holds **every** custom commit) |
 | `main` | mirrors official Sonora; never commit custom work to it |
-| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.54.0` |
+| Current base | the upstream release tag the custom branch sits on (see `git log`); last done: `v0.55.1` |
 
 The owner runs a release build of the custom branch, installed at `D:\Apps\Sonora\sonora.exe`
 and opened from the Start menu shortcut **"Sonora (custom)"**. Data (account, library, settings)
@@ -250,6 +250,8 @@ Upstream keeps changing the same areas. Expect these again:
 | `crates/music/src/models.rs`, `state/src/search.rs`, `state/src/control.rs` (v0.54.0) | `Found` and `Catalog` gained `mixed` (one ranking across every kind, for SoundCloud suggestions) where we added `more` / `paged`. | Keep both fields. New `Found { … }` literals (`crates/soundcloud/src/api.rs`) need `videos` and `more`. Spotify's own `with_preview` is gone, so take upstream's side there. New `match hit` in `Hit::peek` needs `Hit::Video`. |
 | `crates/state/src/settings.rs` (v0.54.0) | Settings moved from one flat `settings.json` to tables in `settings.toml`. | Take upstream's side, put `album_versions` in the `Playback` table struct and its `Default`, read it as `self.values.playback.album_versions`, and add it to `settings/legacy-keys.json`. |
 | `crates/state/src/playback.rs` (v0.54.0) | Upstream added `unavailable()` where our `note()` / `album_lookup()` start, and counts `fails` / `given_up` when a song is given up on. | Keep both. The counting stays in the last `Unavailable` arm, after our network wait and retries, so a Session only hears of a song once we gave up on it. |
+| `Hit::Station` / `Kind::Station` everywhere (v0.55.1) | Renamed to `Radio` (the listener's own internet radio). `Station` now means a provider's own station (Apple Music). Rows above that say Station mean what is now Radio. | Take upstream's arms and add `Hit::Video` beside `Hit::Song`; our old side of a hunk has the wrong meaning. `Kind::ALL` has seven kinds, `Kind::searched()` is `None` for both, `SONGS = [Song, Radio, Station]`, `seat`: Song 0, Video 1, Artist 2, Album 3, Playlist 4, Radio 5, Station 6. |
+| `crates/views/src/chrome/player_bar.rs` (v0.55.1) | `items(slot, …)` is drawn for `Slot::Player` and `Slot::PlayerEnd`. | Draw `version_button` only for `Slot::Player`, or it shows twice. The bar's width maths (`tool_count`) does not count it, as before. |
 
 If something new conflicts: understand upstream's change first (`git show vNEW:<path>`), keep
 it, and re-apply the custom behaviour on top of it. Re-read section 2 for what must survive.
